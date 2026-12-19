@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Painel — RewardFF</title>
+<link rel="icon" href="/favicon.png">
+<style>
+:root{--bg:#070E33;--panel:#0E1B63;--line:#2A3E9E;--txt:#EEF2FF;--mut:#9FB0EE;--gold:#FFC21A;--ok:#22C55E;--bad:#EF4444;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt)}
+header{display:flex;align-items:center;gap:14px;padding:12px 20px;background:#050B28;border-bottom:1px solid var(--line);position:sticky;top:0;z-index:2}
+header img{width:30px;height:30px;border-radius:8px}header b{font-size:17px}
+header .sp{flex:1}
+main{padding:20px;max-width:1200px;margin:0 auto}
+nav.tabs{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+button,input,select,textarea{font:inherit;color:inherit}
+.tab,.b{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer}
+.tab[aria-selected=true]{background:var(--gold);color:#2A1A00;border-color:var(--gold);font-weight:700}
+.b:hover{border-color:var(--gold)}.b.ok{background:#12803A;border-color:#12803A}.b.bad{background:#9E2A2A;border-color:#9E2A2A}
+.b:disabled{opacity:.5;cursor:default}
+input,select,textarea{background:#08114A;border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card small{color:var(--mut);display:block}.card strong{font-size:26px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;min-width:760px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid #1B2A80;vertical-align:middle;white-space:nowrap}
+th{background:#0A1655;color:var(--mut);font-weight:600}
+tr:last-child td{border-bottom:0}
+.tag{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;background:#1B2A80}
+.tag.warn{background:#7A5200;color:#FFD680}.tag.bad{background:#7A1F1F;color:#FFB3B3}.tag.ok{background:#0F5A2B;color:#9AF0BC}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
+.row input[type=search],.row input[type=text]{max-width:340px}
+.login{max-width:340px;margin:12vh auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:24px}
+.login h1{margin:0 0 14px;font-size:20px}.login .b{width:100%;margin-top:10px;background:var(--gold);color:#2A1A00;font-weight:700}
+.err{color:#FF9B9B;margin-top:8px;min-height:1.2em}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+label{display:block;color:var(--mut);font-size:13px;margin-bottom:3px}
+.toast{position:fixed;right:16px;bottom:16px;background:#12803A;padding:10px 16px;border-radius:10px;display:none}
+.toast.bad{background:#9E2A2A}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="toast" class="toast" role="status"></div>
+<script>
+const $app = document.getElementById('app');
+let TOKEN = sessionStorage.getItem('rff_admin') || '';
+const fmt = (t) => t ? new Date(t * 1000).toLocaleString('pt-BR') : '-';
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else if (v === true) el.setAttribute(k, '');
+    else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const c of kids.flat()) el.append(c instanceof Node ? c : document.createTextNode(c ?? ''));
+  return el;
+}
+function toast(msg, bad) {
+  const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : '');
+  t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => (t.style.display = 'none'), 2600);
+}
+async function api(path, method = 'GET', body) {
+  const r = await fetch('/api/admin' + path, {
+    method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + TOKEN },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { logout(); throw new Error('Sessão expirada'); }
+  if (!r.ok) throw new Error(j.message || 'Erro ' + r.status);
+  return j;
+}
+function logout() { sessionStorage.removeItem('rff_admin'); TOKEN = ''; renderLogin(); }
+
+function renderLogin() {
+  const err = h('div', { class: 'err' });
+  const pw = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'Senha do painel' });
+  const go = async () => {
+    err.textContent = '';
+    try {
+      const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: pw.value }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.message);
+      TOKEN = j.token; sessionStorage.setItem('rff_admin', TOKEN); renderShell();
+    } catch (e) { err.textContent = e.message; }
+  };
+  pw.addEventListener('keydown', (e) => e.key === 'Enter' && go());
+  $app.replaceChildren(h('div', { class: 'login' }, h('h1', {}, 'Painel RewardFF'), pw, h('button', { class: 'b', onclick: go }, 'Entrar'), err));
+  pw.focus();
+}
+
+const TABS = [['saques', 'Saques'], ['jogadores', 'Jogadores'], ['avaliacoes', 'Avaliações'], ['config', 'Configuração']];
+let current = 'saques';
+function renderShell() {
+  const body = h('div');
+  const tabs = h('nav', { class: 'tabs', role: 'tablist' }, TABS.map(([id, label]) =>
+    h('button', { class: 'tab', role: 'tab', 'aria-selected': String(id === current), onclick: () => { current = id; renderShell(); } }, label)));
+  $app.replaceChildren(
+    h('header', {}, h('img', { src: '/favicon.png', alt: '' }), h('b', {}, 'RewardFF'), h('span', { class: 'sp' }), h('button', { class: 'b', onclick: logout }, 'Sair')),
+    h('main', {}, tabs, body));
+  ({ saques: viewWithdrawals, jogadores: viewPlayers, avaliacoes: viewReviews, config: viewConfig })[current](body).catch((e) => toast(e.message, true));
+}
+
+async function viewWithdrawals(root) {
+  const st = await api('/stats');
+  root.append(h('div', { class: 'cards' },
+    card('Pedidos pendentes', st.pending), card('Diamantes a enviar', st.pending_diamonds),
+    card('Jogadores', st.players), card('Novos hoje', st.new_today), card('Anúncios hoje', st.ads_today), card('Diamantes hoje', st.diamonds_today)));
+  let status = 'pending';
+  const holder = h('div');
+  const sel = h('select', { style: 'max-width:200px', onchange: () => { status = sel.value; load(); } },
+    h('option', { value: 'pending' }, 'Pendentes'), h('option', { value: 'sent' }, 'Enviados'), h('option', { value: 'rejected' }, 'Rejeitados'));
+  root.append(h('div', { class: 'row' }, sel, h('button', { class: 'b', onclick: () => load() }, 'Atualizar')), holder);
+  async function load() {
+    const { items } = await api('/withdrawals?status=' + status);
+    const rows = items.map((w) => {
+      const risk = [];
+      if (w.same_ip_players > 1) risk.push(h('span', { class: 'tag warn' }, w.same_ip_players + ' contas na rede'));
+      if (w.flags > 0) risk.push(h('span', { class: 'tag bad' }, 'alertas: ' + w.flags));
+      if (!w.video_seen) risk.push(h('span', { class: 'tag warn' }, 'sem vídeo'));
+      const act = status !== 'pending' ? h('span', {}, w.note || '') : h('div', { class: 'row', style: 'margin:0' },
+        h('button', { class: 'b ok', onclick: () => resolve(w, 'sent') }, 'Marcar enviado'),
+        h('button', { class: 'b bad', onclick: () => resolve(w, 'rejected') }, 'Rejeitar'));
+      return h('tr', {},
+        h('td', {}, '#' + w.id), h('td', { class: 'mono' }, w.game_id, ' ', h('button', { class: 'b', style: 'padding:2px 8px', onclick: () => { navigator.clipboard.writeText(w.game_id); toast('ID copiado'); } }, 'copiar')),
+        h('td', {}, h('b', {}, String(w.amount))), h('td', {}, fmt(w.created_at)), h('td', { class: 'mono' }, w.ip), h('td', {}, w.country || '-'),
+        h('td', {}, risk.length ? risk : h('span', { class: 'tag ok' }, 'ok')), h('td', {}, act));
+    });
+    holder.replaceChildren(table(['Pedido', 'ID do jogo', 'Diamantes', 'Data', 'IP', 'País', 'Risco', 'Ação'], rows, 'Nenhum pedido.'));
+  }
+  async function resolve(w, to) {
+    let note = '', refund = false;
+    if (to === 'rejected') {
+      note = prompt('Motivo da rejeição (opcional):') ?? null; if (note === null) return;
+      refund = confirm('Devolver os ' + w.amount + ' diamantes ao saldo do jogador?');
+    } else if (!confirm('Confirmar que os ' + w.amount + ' diamantes foram enviados ao ID ' + w.game_id + '?')) return;
+    await api('/withdrawals/' + w.id, 'POST', { status: to, note, refund });
+    toast('Atualizado'); load();
+  }
+  await load();
+}
+
+async function viewPlayers(root) {
+  const holder = h('div');
+  const q = h('input', { type: 'search', placeholder: 'Buscar por ID da conta ou IP' });
+  q.addEventListener('keydown', (e) => e.key === 'Enter' && load());
+  root.append(h('div', { class: 'row' }, q, h('button', { class: 'b', onclick: load }, 'Buscar')), holder);
+  async function load() {
+    const { items } = await api('/players?q=' + encodeURIComponent(q.value));
+    const rows = items.map((p) => h('tr', {},
+      h('td', { class: 'mono' }, p.id.slice(0, 8)), h('td', {}, String(p.balance)), h('td', {}, String(p.total_earned)),
+      h('td', { class: 'mono' }, p.last_ip || '-'), h('td', {}, p.same_ip_players > 1 ? h('span', { class: 'tag warn' }, p.same_ip_players) : '1'),
+      h('td', {}, fmt(p.created_at)), h('td', {}, fmt(p.last_seen)),
+      h('td', {}, p.banned ? h('span', { class: 'tag bad' }, 'bloqueado') : (p.flags ? h('span', { class: 'tag warn' }, 'alertas ' + p.flags) : h('span', { class: 'tag ok' }, 'ok'))),
+      h('td', {}, h('button', { class: 'b ' + (p.banned ? '' : 'bad'), onclick: async () => {
+        let reason = '';
+        if (!p.banned) { reason = prompt('Motivo do bloqueio:'); if (reason === null) return; }
+        await api('/players/' + p.id + '/ban', 'POST', { banned: !p.banned, reason }); toast('Atualizado'); load();
+      } }, p.banned ? 'Desbloquear' : 'Bloquear'))));
+    holder.replaceChildren(table(['Conta', 'Saldo', 'Total ganho', 'Último IP', 'Contas na rede', 'Criada', 'Visto', 'Estado', ''], rows, 'Nenhum jogador.'));
+  }
+  await load();
+}
+
+async function viewReviews(root) {
+  const holder = h('div');
+  const name = h('input', { type: 'text', placeholder: 'Nome (como o jogador pediu)', maxlength: 40 });
+  const text = h('input', { type: 'text', placeholder: 'Mensagem recebida de um jogador', maxlength: 200 });
+  const stars = h('select', { style: 'max-width:90px' }, [5, 4, 3].map((n) => h('option', { value: n }, n + ' estrelas')));
+  root.append(h('p', { style: 'color:var(--mut);margin-top:0' }, 'Publique apenas mensagens reais de jogadores, com a autorização deles. Eles aparecem no carrossel da tela inicial.'),
+    h('div', { class: 'row' }, name, text, stars, h('button', { class: 'b', onclick: async () => {
+      await api('/reviews', 'POST', { display_name: name.value, body: text.value, stars: stars.value }); name.value = text.value = ''; toast('Publicado'); load();
+    } }, 'Publicar')), holder);
+  async function load() {
+    const { items } = await api('/reviews');
+    holder.replaceChildren(table(['Nome', 'Estrelas', 'Mensagem', 'Data', ''], items.map((r) => h('tr', {},
+      h('td', {}, r.display_name), h('td', {}, String(r.stars)), h('td', { style: 'white-space:normal' }, r.body), h('td', {}, fmt(r.created_at)),
+      h('td', {}, h('button', { class: 'b bad', onclick: async () => { if (confirm('Apagar?')) { await api('/reviews/' + r.id + '/delete', 'POST'); load(); } } }, 'Apagar')))), 'Sem avaliações.'));
+  }
+  await load();
+}
+
+const CFG = [
+  ['server_online', 'Servidor online (1 ou 0)'], ['min_withdraw', 'Saque mínimo (diamantes)'], ['reward_card_1', 'Recompensa do cartão 1'], ['reward_card_2', 'Recompensa do cartão 2'],
+  ['card_daily_each', 'Anúncios por cartão por dia'], ['daily_spins', 'Giros da roleta por dia'], ['roulette_400_min_age_days', 'Idade mínima da conta p/ prêmio 400 (dias)'],
+  ['roulette_400_daily_cap', 'Prêmios de 400 por dia (total)'], ['max_per_ip', 'Contas novas por IP (30 dias)'], ['ip_daily_cap', 'Recompensas por IP por dia'],
+];
+async function viewConfig(root) {
+  const { config } = await api('/config');
+  const inputs = {};
+  const fields = CFG.map(([k, label]) => { inputs[k] = h('input', { value: config[k] ?? '' }); return h('div', {}, h('label', {}, label), inputs[k]); });
+  inputs.thanks_video_url = h('input', { value: config.thanks_video_url ?? '', placeholder: 'https://... .mp4 (vídeo de agradecimento)' });
+  inputs.roulette_weights = h('textarea', { rows: 3 }, config.roulette_weights ?? '');
+  root.append(h('div', { class: 'grid2' }, fields,
+    h('div', {}, h('label', {}, 'Link do vídeo de agradecimento (mp4)'), inputs.thanks_video_url)),
+    h('div', { style: 'margin-top:12px' }, h('label', {}, 'Pesos da roleta (JSON: prêmio → peso; soma 10000 = chances em 0,01%)'), inputs.roulette_weights),
+    h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'b ok', onclick: async () => {
+      const out = {}; for (const [k, el] of Object.entries(inputs)) out[k] = el.value;
+      await api('/config', 'POST', { config: out }); toast('Configuração salva');
+    } }, 'Salvar')));
+}
+
+function card(l, v) { return h('div', { class: 'card' }, h('small', {}, l), h('strong', {}, String(v))); }
+function table(head, rows, empty) {
+  if (!rows.length) return h('p', { style: 'color:var(--mut)' }, empty);
+  return h('div', { class: 'scroll' }, h('table', {}, h('thead', {}, h('tr', {}, head.map((t) => h('th', {}, t)))), h('tbody', {}, rows)));
+}
+
+TOKEN ? renderShell() : renderLogin();
+</script>
+</body>
+</html>

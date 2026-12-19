@@ -1,0 +1,12 @@
+{
+  "name": "rewardff",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+  "account_id": "f708460bef0f0961c09e8ac327c36bda",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "risoplay-db", "database_id": "fb999dd5-03f6-49e7-88e5-b1dbe75308c7" }
+  ],
+  "r2_buckets": [{ "binding": "APK", "bucket_name": "rewardff-apk" }],
+  "vars": { "ALLOW_TEST_REWARDS": "0" }
+}
