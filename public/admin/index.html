@@ -189,6 +189,8 @@ const CFG = [
   ['server_online', 'Servidor online (1 ou 0)'], ['min_withdraw', 'Saque mínimo (diamantes)'], ['reward_card_1', 'Recompensa do cartão 1'], ['reward_card_2', 'Recompensa do cartão 2'],
   ['card_daily_each', 'Anúncios por cartão por dia'], ['daily_spins', 'Giros da roleta por dia'], ['roulette_400_min_age_days', 'Idade mínima da conta p/ prêmio 400 (dias)'],
   ['roulette_400_daily_cap', 'Prêmios de 400 por dia (total)'], ['fallback_daily', 'Recompensas sem SSV (plano B) por dia'], ['max_per_ip', 'Contas novas por IP (30 dias)'], ['ip_daily_cap', 'Recompensas por IP por dia'],
+  ['ref_reward_inviter', 'Convite: prêmio de quem convida'], ['ref_bonus_friend', 'Convite: bônus do amigo'], ['ref_goal', 'Convite: meta do amigo (diamantes ganhos)'],
+  ['ref_max_invites', 'Convite: máx. de amigos por código'], ['ref_window_days', 'Convite: dias para usar o código'], ['ref_block_same_ip', 'Convite: bloquear mesma rede (1 ou 0)'],
 ];
 async function viewConfig(root) {
   const { config } = await api('/config');

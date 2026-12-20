@@ -26,6 +26,10 @@ npx wrangler r2 object put rewardff-apk/RewardFF.apk --file ./app-release.apk --
 
 O botão do site baixa `https://SEU-DOMINIO/download`.
 
+O APK fica no **R2** (armazenamento de arquivos), não no D1 (banco de dados). Se o bucket ainda não existe:
+`npx wrangler r2 bucket create rewardff-apk`. O APK novo pode demorar até 5 minutos para aparecer (cache).
+Para conferir: abra `https://SEU-DOMINIO/download` no celular; se aparecer "APK ainda não publicado", o arquivo não está no bucket.
+
 ## AdMob (obrigatório para os diamantes entrarem)
 
 No bloco **premiado**: Editar > Verificação do lado do servidor > ativar e usar a URL
@@ -59,3 +63,13 @@ npx wrangler dev --var ALLOW_TEST_REWARDS:1 --var TOKEN_SECRET:dev --var ADMIN_P
 ## Preencher antes de publicar
 
 - `public/privacidade.html` e `public/termos.html`: trocar `seu-email@exemplo.com` pelo e-mail de contato.
+
+## Convites (indique um amigo)
+
+- Cada jogador tem um código de 6 caracteres e um link pessoal `https://SEU-DOMINIO/convite/CODIGO`.
+- O amigo baixa o app pelo link, abre **Convidar amigos** e cola o código: ganha **10** diamantes na hora.
+- Quando o amigo juntar **50** diamantes assistindo anúncios (o bônus de 10 não conta), quem convidou ganha **80**.
+- Tudo é configurável em `/admin` > Configuração (chaves `ref_*`).
+- **Banco já existente:** rode uma vez
+  `npx wrangler d1 execute risoplay-db --remote --file=migrations/001_referrals.sql`
+  **antes** de publicar o Worker novo.

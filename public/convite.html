@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Você foi convidado — RewardFF</title>
+<link rel="icon" href="/favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=Lilita+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="/"><img src="/favicon.png" alt="" width="36" height="36">RewardFF</a>
+</div></header>
+<main>
+<div class="hero"><div class="wrap">
+  <div>
+    <h1 id="title">Você foi convidado!</h1>
+    <p class="lead" id="lead">Baixe o RewardFF e use o código abaixo no app para ganhar <strong>10 diamantes</strong> de bônus.</p>
+    <div class="code-box" id="box"><strong id="code">······</strong><button type="button" id="copy">Copiar</button></div>
+    <p class="note" id="msg" style="margin-top:.4rem">O código é copiado quando você toca em baixar.</p>
+    <div style="margin-top:1.4rem">
+      <a class="btn" id="dl" href="/download" download>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 20h16"/></svg>
+        Copiar código e baixar
+      </a>
+    </div>
+  </div>
+  <div class="art"><img src="/icon.png" alt="Ícone do RewardFF" width="440" height="440"></div>
+</div></div>
+
+<section><div class="wrap">
+  <h2>Em 3 passos</h2>
+  <ol class="steps">
+    <li><h3>Baixe</h3><p>Toque no botão acima e instale o arquivo RewardFF.apk. O Android pode pedir para permitir a instalação pelo navegador.</p></li>
+    <li><h3>Cole o código</h3><p>No app, abra <strong>Convidar amigos</strong>, cole o código e confirme. Os 10 diamantes de bônus entram na hora.</p></li>
+    <li><h3>Junte 50</h3><p>Quando você juntar 50 diamantes assistindo anúncios, quem te convidou ganha 80 diamantes.</p></li>
+  </ol>
+  <div class="perks"><div><b>+10</b><span>bônus para você</span></div><div><b>80</b><span>para quem convidou</span></div></div>
+</div></section>
+</main>
+<footer><div class="wrap">
+  <p>RewardFF é um evento independente e temporário. Não é afiliado a nenhuma editora ou desenvolvedora de jogos.</p>
+  <p><a href="/termos">Termos de uso</a> &nbsp;·&nbsp; <a href="/privacidade">Política de privacidade</a></p>
+</div></footer>
+<script>
+(function(){
+  var code=(location.pathname.split('/').filter(Boolean).pop()||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,12);
+  var $=function(id){return document.getElementById(id)};
+  $('code').textContent=code||'······';
+  function copy(){
+    if(!code) return Promise.resolve(false);
+    if(navigator.clipboard&&navigator.clipboard.writeText) return navigator.clipboard.writeText(code).then(function(){return true},function(){return fallback()});
+    return Promise.resolve(fallback());
+  }
+  function fallback(){
+    try{var t=document.createElement('textarea');t.value=code;t.setAttribute('readonly','');t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();var ok=document.execCommand('copy');document.body.removeChild(t);return ok}catch(e){return false}
+  }
+  function flash(ok){$('msg').textContent=ok?'Código '+code+' copiado. Cole no app depois de instalar.':'Anote o código: '+code}
+  $('copy').addEventListener('click',function(){copy().then(flash)});
+  $('dl').addEventListener('click',function(){copy().then(flash)}); // o download segue normalmente
+  if(code){
+    fetch('/api/invite/'+code).then(function(r){return r.json()}).then(function(j){
+      if(!j.valid){
+        $('title').textContent='Código não encontrado';
+        $('lead').textContent='Esse link de convite não existe mais. Você ainda pode baixar o app e jogar normalmente.';
+        $('box').style.display='none';$('msg').style.display='none';
+        $('dl').lastChild.textContent=' Baixar para Android';
+        code='';
+      }
+    }).catch(function(){});
+  }
+})();
+</script>
+</body>
+</html>

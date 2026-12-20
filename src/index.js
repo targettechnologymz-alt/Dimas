@@ -259,6 +259,7 @@ async function adClaim(req, env) {
     throw new HttpError(409, 'duplicate', 'Recompensa já recebida.');
   }
   if (viaFallback) await logIp(env, ip, player.id, 'claim_fallback:' + p.kind);
+  try { await maybeRewardReferrer(env, player.id, cfg); } catch (e) { console.error('referral', e); }
   const bal = await env.DB.prepare('SELECT balance FROM players WHERE id = ?').bind(player.id).first();
   return json({ status: 'ok', kind: p.kind, amount, prize, balance: bal.balance });
 }
@@ -316,6 +317,125 @@ async function ssv(req, env, url) {
   return new Response('ok');
 }
 
+// ---------- convites (indique um amigo) ----------
+const REF_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // sem 0/O/1/I/L
+const normCode = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
+
+async function ensureRefCode(env, player) {
+  if (player.ref_code) return player.ref_code;
+  for (let i = 0; i < 8; i++) {
+    let code = ''; for (let k = 0; k < 6; k++) code += REF_ALPHABET[rnd(REF_ALPHABET.length)];
+    try {
+      const u = await env.DB.prepare('UPDATE players SET ref_code = ? WHERE id = ? AND ref_code IS NULL').bind(code, player.id).run();
+      if (u.meta.changes === 1) return code;
+      const again = await env.DB.prepare('SELECT ref_code FROM players WHERE id = ?').bind(player.id).first();
+      if (again?.ref_code) return again.ref_code;
+    } catch { /* código repetido (UNIQUE): tenta outro */ }
+  }
+  throw new HttpError(500, 'server', 'Não foi possível gerar o código. Tente novamente.');
+}
+
+function refCfg(cfg) {
+  return {
+    inviter: num(cfg, 'ref_reward_inviter', 80),
+    friend: num(cfg, 'ref_bonus_friend', 10),
+    goal: num(cfg, 'ref_goal', 50),
+    maxInvites: num(cfg, 'ref_max_invites', 30),
+    windowDays: num(cfg, 'ref_window_days', 3),
+    blockSameIp: cfg.ref_block_same_ip !== '0',
+  };
+}
+
+async function referralInfo(req, env) {
+  const player = await requirePlayer(req, env);
+  const cfg = await getConfig(env);
+  const rc = refCfg(cfg);
+  const code = await ensureRefCode(env, player);
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS total,
+            COALESCE(SUM(status = 'rewarded'), 0) AS rewarded,
+            COALESCE(SUM(status = 'pending'), 0) AS pending,
+            COALESCE(SUM(CASE WHEN status = 'rewarded' THEN reward_referrer ELSE 0 END), 0) AS earned
+     FROM referrals WHERE referrer_id = ?`
+  ).bind(player.id).first();
+  const within = now() - player.created_at <= rc.windowDays * 86400;
+  const origin = new URL(req.url).origin;
+  return json({
+    code,
+    link: `${origin}/convite/${code}`,
+    inviter_reward: rc.inviter, friend_bonus: rc.friend, goal: rc.goal, window_days: rc.windowDays,
+    invited: row.total, pending: row.pending, rewarded: row.rewarded, earned: row.earned,
+    can_redeem: !player.referred_by && within,
+    already_redeemed: !!player.referred_by,
+  });
+}
+
+async function referralRedeem(req, env) {
+  const player = await requirePlayer(req, env);
+  const b = await readBody(req);
+  const code = normCode(b.code);
+  if (code.length < 4) throw new HttpError(400, 'bad_code', 'Digite o código do convite.');
+  const cfg = await getConfig(env);
+  const rc = refCfg(cfg);
+  if (player.referred_by) throw new HttpError(409, 'already', 'Você já usou um código de convite.');
+  if (now() - player.created_at > rc.windowDays * 86400) {
+    throw new HttpError(403, 'too_late', `O código só vale nos primeiros ${rc.windowDays} dias da conta.`);
+  }
+  const ref = await env.DB.prepare('SELECT id, banned, first_ip, last_ip FROM players WHERE ref_code = ?').bind(code).first();
+  if (!ref) throw new HttpError(404, 'bad_code', 'Código não encontrado. Confira e tente de novo.');
+  if (ref.id === player.id) throw new HttpError(400, 'self', 'Você não pode usar o seu próprio código.');
+  if (ref.banned) throw new HttpError(400, 'bad_code', 'Este código não está mais disponível.');
+  const ip = clientIp(req);
+  if (rc.blockSameIp && (ref.first_ip === player.first_ip || ref.last_ip === ip || ref.first_ip === ip)) {
+    throw new HttpError(403, 'same_network', 'Não é possível usar o código de alguém na mesma rede.');
+  }
+  const cnt = await env.DB.prepare('SELECT COUNT(*) AS n FROM referrals WHERE referrer_id = ?').bind(ref.id).first();
+  if (cnt.n >= rc.maxInvites) throw new HttpError(403, 'full', 'Este código atingiu o limite de convites.');
+
+  // marca o jogador (atômico: só passa se ainda não tinha código)
+  const mark = await env.DB.prepare('UPDATE players SET referred_by = ? WHERE id = ? AND referred_by IS NULL').bind(ref.id, player.id).run();
+  if (mark.meta.changes !== 1) throw new HttpError(409, 'already', 'Você já usou um código de convite.');
+  const t = now();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO referrals(referrer_id, referred_id, status, bonus_friend, created_at) VALUES (?,?,?,?,?)')
+      .bind(ref.id, player.id, 'pending', rc.friend, t),
+    env.DB.prepare('UPDATE players SET balance = balance + ? WHERE id = ?').bind(rc.friend, player.id),
+  ]);
+  await logIp(env, ip, player.id, 'ref_redeem');
+  await maybeRewardReferrer(env, player.id, cfg); // se já tinha 50 ganhos, libera na hora
+  const bal = await env.DB.prepare('SELECT balance FROM players WHERE id = ?').bind(player.id).first();
+  return json({ status: 'ok', bonus: rc.friend, balance: bal.balance });
+}
+
+// Chamado depois de cada recompensa do amigo: ao chegar na meta, o convidador recebe.
+async function maybeRewardReferrer(env, referredId, cfg) {
+  const r = await env.DB.prepare(
+    `SELECT r.id, r.referrer_id, p.total_earned, p.banned
+     FROM referrals r JOIN players p ON p.id = r.referred_id
+     WHERE r.referred_id = ? AND r.status = 'pending'`
+  ).bind(referredId).first();
+  if (!r) return null;
+  const rc = refCfg(cfg || await getConfig(env));
+  if (r.total_earned < rc.goal) return null;
+  if (r.banned) return null;
+  const t = now();
+  // crédito condicionado ao pedido ainda estar "pending" + virada de estado, na mesma transação
+  const res = await env.DB.batch([
+    env.DB.prepare(`UPDATE players SET balance = balance + ? WHERE id = ? AND banned = 0
+                    AND EXISTS (SELECT 1 FROM referrals WHERE id = ? AND status = 'pending')`).bind(rc.inviter, r.referrer_id, r.id),
+    env.DB.prepare("UPDATE referrals SET status = 'rewarded', reward_referrer = ?, rewarded_at = ? WHERE id = ? AND status = 'pending'")
+      .bind(rc.inviter, t, r.id),
+  ]);
+  return res[1].meta.changes === 1 ? rc.inviter : null;
+}
+
+// página pública do link de convite: só diz se o código existe (nada pessoal)
+async function inviteCheck(env, code) {
+  const c = normCode(code);
+  const row = c.length >= 4 ? await env.DB.prepare('SELECT 1 AS ok FROM players WHERE ref_code = ? AND banned = 0').bind(c).first() : null;
+  return json({ valid: !!row, code: c });
+}
+
 // ---------- saque ----------
 async function withdraw(req, env) {
   const player = await requirePlayer(req, env);
@@ -363,7 +483,8 @@ async function adminApi(req, env, url, path) {
       env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS d FROM withdrawals WHERE status = 'pending'").first(),
       env.DB.prepare('SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS d FROM ad_rewards WHERE created_at >= ?').bind(t).first(),
     ]);
-    return json({ players: players.n, new_today: today.n, pending: pend.n, pending_diamonds: pend.d, ads_today: rew.n, diamonds_today: rew.d });
+    const refs = await env.DB.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(status = 'rewarded'),0) AS ok FROM referrals").first();
+    return json({ referrals: refs.n, referrals_rewarded: refs.ok, players: players.n, new_today: today.n, pending: pend.n, pending_diamonds: pend.d, ads_today: rew.n, diamonds_today: rew.d });
   }
   if (path === '/withdrawals' && m === 'GET') {
     const status = url.searchParams.get('status') || 'pending';
@@ -409,7 +530,8 @@ async function adminApi(req, env, url, path) {
   if (path === '/config' && m === 'POST') {
     const b = await readBody(req);
     const allowed = ['min_withdraw', 'daily_spins', 'card_daily_each', 'reward_card_1', 'reward_card_2', 'roulette_weights',
-      'roulette_400_min_age_days', 'roulette_400_daily_cap', 'fallback_daily', 'thanks_video_url', 'server_online', 'max_per_ip', 'ip_daily_cap'];
+      'roulette_400_min_age_days', 'roulette_400_daily_cap', 'fallback_daily', 'thanks_video_url', 'server_online', 'max_per_ip', 'ip_daily_cap',
+      'ref_reward_inviter', 'ref_bonus_friend', 'ref_goal', 'ref_max_invites', 'ref_window_days', 'ref_block_same_ip'];
     const stmts = [];
     for (const [k, v] of Object.entries(b.config || {})) {
       if (!allowed.includes(k)) continue;
@@ -471,10 +593,14 @@ export default {
         if (r === '/ads/start' && m === 'POST') return await adStart(req, env);
         if (r === '/ads/claim' && m === 'POST') return await adClaim(req, env);
         if (r === '/withdraw' && m === 'POST') return await withdraw(req, env);
+        if (r === '/referral' && m === 'GET') return await referralInfo(req, env);
+        if (r === '/referral/redeem' && m === 'POST') return await referralRedeem(req, env);
+        if (r.startsWith('/invite/') && m === 'GET') return await inviteCheck(env, r.slice(8));
         if (r === '/admin/login' && m === 'POST') return await adminLogin(req, env);
         if (r.startsWith('/admin/')) return await adminApi(req, env, url, r.slice(6));
         return fail(404, 'not_found', 'Rota não encontrada.');
       }
+      if (path.startsWith('/convite/')) return env.ASSETS.fetch(new Request(new URL('/convite', req.url), req));
       return env.ASSETS.fetch(req);
     } catch (e) {
       if (e instanceof HttpError) return fail(e.status, e.code, e.message);
