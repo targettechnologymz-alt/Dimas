@@ -203,12 +203,24 @@ async function adClaim(req, env) {
   if (!p) throw new HttpError(404, 'not_found', 'Pedido não encontrado.');
   if (p.used === 2) throw new HttpError(409, 'claimed', 'Recompensa já recebida.');
   const testMode = env.ALLOW_TEST_REWARDS === '1';
-  if (p.used === 0 && !testMode) return json({ status: 'waiting' }, 202);
+  // Plano B (ADS_FALLBACK=1): se o AdMob não confirmou (SSV) depois de um tempo mínimo,
+  // credita com limite diário baixo por jogador. Mantém SSV como caminho principal.
+  let viaFallback = false;
+  if (p.used === 0 && !testMode) {
+    const minAge = parseInt(env.FALLBACK_MIN_AGE, 10) || 18;
+    if (env.ADS_FALLBACK !== '1' || now() - p.created_at < minAge) return json({ status: 'waiting' }, 202);
+    viaFallback = true;
+  }
   if (now() - p.created_at > 1800) throw new HttpError(410, 'expired', 'Pedido expirado.');
 
   const cfg = await getConfig(env);
   const ip = clientIp(req);
   await assertLimits(env, cfg, player, p.kind, ip);
+  if (viaFallback) {
+    const fb = await env.DB.prepare("SELECT COUNT(*) AS n FROM ad_rewards WHERE player_id = ? AND ssv_transaction_id LIKE 'fb:%' AND created_at >= ?")
+      .bind(player.id, dayStart()).first();
+    if (fb.n >= num(cfg, 'fallback_daily', 4)) throw new HttpError(429, 'fb_limit', 'Limite diário de recompensas atingido. Volte amanhã.');
+  }
 
   // consome o pedido (atômico)
   const upd = await env.DB.prepare('UPDATE pending_ads SET used = 2 WHERE nonce = ? AND used IN (0,1)').bind(nonce).run();
@@ -220,6 +232,7 @@ async function adClaim(req, env) {
   else if (p.kind === 'card2') amount = num(cfg, 'reward_card_2', 10);
   else {
     prize = pickPrize(cfg);
+    if (viaFallback && prize > 10) prize = 5; // sem SSV nunca sai o prêmio grande
     if (prize === 400) {
       const minAge = num(cfg, 'roulette_400_min_age_days', 7) * 86400;
       const cap = num(cfg, 'roulette_400_daily_cap', 1);
@@ -228,7 +241,7 @@ async function adClaim(req, env) {
     }
     amount = prize;
   }
-  const txId = p.tx || (testMode ? 'test:' + nonce : null);
+  const txId = p.tx || (viaFallback ? 'fb:' + nonce : testMode ? 'test:' + nonce : null);
   const stmts = [
     env.DB.prepare('INSERT INTO ad_rewards(player_id, kind, amount, ssv_transaction_id, ip, created_at) VALUES (?,?,?,?,?,?)')
       .bind(player.id, p.kind, amount, txId, ip, t),
@@ -245,6 +258,7 @@ async function adClaim(req, env) {
     await env.DB.prepare('UPDATE players SET flags = flags + 1 WHERE id = ?').bind(player.id).run();
     throw new HttpError(409, 'duplicate', 'Recompensa já recebida.');
   }
+  if (viaFallback) await logIp(env, ip, player.id, 'claim_fallback:' + p.kind);
   const bal = await env.DB.prepare('SELECT balance FROM players WHERE id = ?').bind(player.id).first();
   return json({ status: 'ok', kind: p.kind, amount, prize, balance: bal.balance });
 }
@@ -395,7 +409,7 @@ async function adminApi(req, env, url, path) {
   if (path === '/config' && m === 'POST') {
     const b = await readBody(req);
     const allowed = ['min_withdraw', 'daily_spins', 'card_daily_each', 'reward_card_1', 'reward_card_2', 'roulette_weights',
-      'roulette_400_min_age_days', 'roulette_400_daily_cap', 'thanks_video_url', 'server_online', 'max_per_ip', 'ip_daily_cap'];
+      'roulette_400_min_age_days', 'roulette_400_daily_cap', 'fallback_daily', 'thanks_video_url', 'server_online', 'max_per_ip', 'ip_daily_cap'];
     const stmts = [];
     for (const [k, v] of Object.entries(b.config || {})) {
       if (!allowed.includes(k)) continue;

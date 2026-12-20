@@ -188,7 +188,7 @@ async function viewReviews(root) {
 const CFG = [
   ['server_online', 'Servidor online (1 ou 0)'], ['min_withdraw', 'Saque mínimo (diamantes)'], ['reward_card_1', 'Recompensa do cartão 1'], ['reward_card_2', 'Recompensa do cartão 2'],
   ['card_daily_each', 'Anúncios por cartão por dia'], ['daily_spins', 'Giros da roleta por dia'], ['roulette_400_min_age_days', 'Idade mínima da conta p/ prêmio 400 (dias)'],
-  ['roulette_400_daily_cap', 'Prêmios de 400 por dia (total)'], ['max_per_ip', 'Contas novas por IP (30 dias)'], ['ip_daily_cap', 'Recompensas por IP por dia'],
+  ['roulette_400_daily_cap', 'Prêmios de 400 por dia (total)'], ['fallback_daily', 'Recompensas sem SSV (plano B) por dia'], ['max_per_ip', 'Contas novas por IP (30 dias)'], ['ip_daily_cap', 'Recompensas por IP por dia'],
 ];
 async function viewConfig(root) {
   const { config } = await api('/config');
