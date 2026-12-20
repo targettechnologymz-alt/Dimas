@@ -271,27 +271,33 @@ function derToRaw(der) {
 async function verifySsv(url) {
   const q = url.search.slice(1);
   const i = q.indexOf('&signature=');
-  if (i < 0) return false;
+  if (i < 0) return { ok: false, why: 'nosig' };
   const message = q.slice(0, i);
   const params = new URLSearchParams(q.slice(i + 1));
   const sig = params.get('signature'); const keyId = params.get('key_id');
-  if (!sig || !keyId) return false;
+  if (!sig || !keyId) return { ok: false, why: 'nokeyid' };
   let keys = await admobKeys();
   if (!keys[keyId]) { keyCache.at = 0; keys = await admobKeys(); }
-  if (!keys[keyId]) return false;
+  if (!keys[keyId]) return { ok: false, why: 'unknownkey' };
   const spki = Uint8Array.from(atob(keys[keyId]), (c) => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-  return crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, derToRaw(unb64u(sig)), te.encode(message));
+  const ok = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, derToRaw(unb64u(sig)), te.encode(message));
+  return { ok, why: ok ? 'ok' : 'badsig' };
 }
 async function ssv(req, env, url) {
-  let ok = false;
-  try { ok = await verifySsv(url); } catch { ok = false; }
-  if (!ok) return new Response('invalid', { status: 400 });
+  let r;
+  try { r = await verifySsv(url); } catch (e) { r = { ok: false, why: 'err:' + String(e.message || e).slice(0, 40) }; }
+  // diagnóstico: cada chamada do AdMob fica registrada (ssv_ok / ssv_bad:motivo)
+  await logIp(env, clientIp(req), url.searchParams.get('user_id'), r.ok ? 'ssv_ok' : 'ssv_bad:' + r.why);
+  if (!r.ok) return new Response('invalid', { status: 400 });
   const nonce = url.searchParams.get('custom_data');
   const userId = url.searchParams.get('user_id');
   const tx = url.searchParams.get('transaction_id');
   if (nonce && userId && tx) {
-    await env.DB.prepare('UPDATE pending_ads SET used = 1, tx = ? WHERE nonce = ? AND player_id = ? AND used = 0').bind(tx, nonce, userId).run();
+    const u = await env.DB.prepare('UPDATE pending_ads SET used = 1, tx = ? WHERE nonce = ? AND player_id = ? AND used = 0').bind(tx, nonce, userId).run();
+    if (u.meta.changes !== 1) await logIp(env, clientIp(req), userId, 'ssv_nomatch');
+  } else {
+    await logIp(env, clientIp(req), userId, 'ssv_missing_params');
   }
   return new Response('ok');
 }
